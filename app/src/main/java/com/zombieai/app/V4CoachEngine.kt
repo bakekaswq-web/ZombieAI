@@ -48,18 +48,19 @@ object V4CoachEngine {
     fun analyzeFrame(bitmap: Bitmap): FrameAnalysis {
         val width = bitmap.width
         val height = bitmap.height
-
         val samples = samplePixels(bitmap)
 
-        val brightness = samples.average() / 255f
+        val brightness =
+            samples.average().toFloat() / 255f
 
         val previous = previousSamples
+
         val change = if (previous == null || previous.size != samples.size) {
             0f
         } else {
             samples.indices.map {
                 kotlin.math.abs(samples[it] - previous[it])
-            }.average() / 255f
+            }.average().toFloat() / 255f
         }
 
         previousSamples = samples
@@ -89,11 +90,10 @@ object V4CoachEngine {
             message = message
         )
 
-        synchronized(this) {
-            analyses.add(result)
-            if (analyses.size > MAX_HISTORY) {
-                analyses.removeAt(0)
-            }
+        analyses.add(result)
+
+        if (analyses.size > MAX_HISTORY) {
+            analyses.removeAt(0)
         }
 
         return result
@@ -121,7 +121,7 @@ object V4CoachEngine {
                 val blue = color and 0xff
 
                 result[index++] =
-                    ((red * 299 + green * 587 + blue * 114) / 1000)
+                    (red * 299 + green * 587 + blue * 114) / 1000
             }
         }
 
@@ -158,12 +158,19 @@ object V4CoachEngine {
         }
 
         val mapAdvice = when {
-            map.isBlank() -> "맵이 확인되지 않았어. 맵을 선택하면 전략을 구분할 수 있어."
-            else -> "$map 맵 기준으로 전략을 적용하고 있어."
+            map.isBlank() ->
+                "맵이 확인되지 않았어. 맵을 선택하면 전략을 구분할 수 있어."
+
+            else ->
+                "$map 맵 기준으로 전략을 적용하고 있어."
         }
 
         return listOf(mapAdvice) + advice +
-            if (situation.isNotBlank()) listOf("현재 상황: $situation") else emptyList()
+            if (situation.isNotBlank()) {
+                listOf("현재 상황: $situation")
+            } else {
+                emptyList()
+            }
     }
 
     @Synchronized
@@ -190,16 +197,14 @@ object V4CoachEngine {
             val averageBrightness =
                 analyses.map { it.brightness }.average()
 
+            observations.add("분석한 프레임: ${analyses.size}개")
+
             observations.add(
-                "분석한 프레임: ${analyses.size}개"
+                "평균 화면 변화량: ${"%.1f".format(Locale.KOREA, averageChange * 100)}%"
             )
 
             observations.add(
-                "평균 화면 변화량: ${"%.1f".format(averageChange * 100)}%"
-            )
-
-            observations.add(
-                "평균 화면 밝기: ${"%.1f".format(averageBrightness * 100)}%"
+                "평균 화면 밝기: ${"%.1f".format(Locale.KOREA, averageBrightness * 100)}%"
             )
         } else {
             observations.add("분석된 화면 프레임이 없어.")
@@ -211,15 +216,13 @@ object V4CoachEngine {
             observations.add("${it.type}: ${it.detail}")
         }
 
-        val recommendations = strategy(role, map)
-
         return CoachReport(
             totalFrames = analyses.size,
             totalEvents = events.size,
             role = role.name,
             map = map.ifBlank { "미지정" },
             observations = observations,
-            recommendations = recommendations,
+            recommendations = strategy(role, map),
             generatedAt = SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss",
                 Locale.KOREA
@@ -229,7 +232,9 @@ object V4CoachEngine {
 
     @Synchronized
     fun saveReport(report: CoachReport, directory: File): File {
-        if (!directory.exists()) directory.mkdirs()
+        if (!directory.exists()) {
+            directory.mkdirs()
+        }
 
         val file = File(
             directory,
@@ -246,14 +251,18 @@ object V4CoachEngine {
                 appendLine("기록 이벤트: ${report.totalEvents}")
                 appendLine()
                 appendLine("[관찰 결과]")
+
                 report.observations.forEach {
                     appendLine("- $it")
                 }
+
                 appendLine()
                 appendLine("[추천 전략]")
+
                 report.recommendations.forEach {
                     appendLine("- $it")
                 }
+
                 appendLine()
                 appendLine(
                     "주의: 화면 변화량은 시각적 변화 측정이며 캐릭터나 스위치를 인식한 결과가 아닙니다."
