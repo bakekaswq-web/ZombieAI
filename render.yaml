@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: zombie-ai-vision
+    runtime: docker
+    plan: starter
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        sync: false
+      - key: ZOMBIEAI_DB
+        value: /var/data/zombieai_memory.sqlite3
+    disk:
+      name: zombie-ai-memory
+      mountPath: /var/data
+      sizeGB: 1
