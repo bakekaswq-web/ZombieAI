@@ -13,3 +13,12 @@
 GitHub Actions에서 `./gradlew assembleDebug` 실행 후 `app/build/outputs/apk/debug/`의 APK 아티팩트를 받으세요.
 
 이 앱은 게임을 자동 조작하지 않습니다.
+
+
+## v3.1 additions
+- Offline map strategy templates with an explicit "map unspecified" fallback.
+- Local mistake logging and cumulative report from user-entered events.
+- Android TextToSpeech read-aloud coach (offline voice availability depends on installed Korean TTS data).
+- YouTube links remain references; for actual frame extraction, choose a video file available on the device. The app does not download YouTube videos.
+- Automatic visual semantics (recognizing human/zombie/switch identities) are not implemented; current frame processing remains basic file/frame analysis and rule-based coaching.
+- No cloud server, paid API, game control, anti-cheat bypass, or autonomous multiplayer play.

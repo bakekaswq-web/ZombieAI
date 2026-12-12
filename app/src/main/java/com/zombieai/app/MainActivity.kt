@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -101,6 +103,11 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
     var analysisResult by remember { mutableStateOf<VideoAnalysisResult?>(null) }
     var localBusy by remember { mutableStateOf(false) }
     var localResult by remember { mutableStateOf("") }
+    var mistakeType by remember { mutableStateOf("추격 판단") }
+    var mistakeNote by remember { mutableStateOf("") }
+    var reportText by remember { mutableStateOf("") }
+    var voiceEnabled by remember { mutableStateOf(true) }
+    val tts = remember(context) { TextToSpeech(context) { status -> if (status == TextToSpeech.SUCCESS) { /* initialized below on use */ } } }
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -158,7 +165,7 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text("Zombie AI", fontWeight = FontWeight.Bold)
-                        Text("오프라인 전략 코치 · v3.0", style = MaterialTheme.typography.labelSmall)
+                        Text("오프라인 전략 코치 · v3.1", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
@@ -187,6 +194,10 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                             Text("학습 자료 등록", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             OutlinedTextField(title, { title = it }, label = { Text("자료 제목") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                             OutlinedTextField(url, { url = it }, label = { Text("YouTube 링크 (선택)") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                            if (url.startsWith("https://www.youtube.com/") || url.startsWith("https://youtu.be/") || url.startsWith("https://m.youtube.com/")) {
+                                Button(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }, modifier = Modifier.fillMaxWidth()) { Text("YouTube 영상 열기") }
+                                Text("YouTube 링크는 학습 참고자료로 저장돼. 영상 프레임을 실제 추출하려면 기기에 있는 동영상 파일을 아래에서 선택해야 해.", style = MaterialTheme.typography.bodySmall)
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PlayerRole.values().forEach { candidate ->
                                     FilterChip(selected = role == candidate, onClick = { role = candidate }, label = { Text(candidate.label) })
@@ -284,6 +295,43 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                         }
                     }
                 }
+                item {
+                    MapStrategyCard(role = role, mapName = mapName, onMap = { mapName = it })
+                }
+                item {
+                    MistakeReportCard(
+                        mistakeType = mistakeType, onType = { mistakeType = it },
+                        note = mistakeNote, onNote = { mistakeNote = it },
+                        report = reportText,
+                        onSave = {
+                            val note = "실수 유형: $mistakeType\n상황 메모: ${mistakeNote.ifBlank { "메모 없음" }}\n역할: ${role.label}\n맵: ${mapName.ifBlank { "미지정" }}"
+                            if (vm.add("플레이 기록 ${System.currentTimeMillis()}", "", role, mapName, note)) {
+                                reportText = "기록을 저장했어. 누적 기록 ${allItems.size + 1}개를 바탕으로 다음 리포트에 참고할 수 있어."
+                                mistakeNote = ""
+                            }
+                        },
+                        onReport = {
+                            val records = allItems.filter { it.notes.contains("실수 유형:") }
+                            val grouped = records.groupingBy { it.notes.substringAfter("실수 유형:").substringBefore("\n").trim() }.eachCount()
+                            reportText = buildString {
+                                appendLine("[플레이 분석 리포트]")
+                                appendLine("저장 자료: ${allItems.size}개 · 플레이 기록: ${records.size}개")
+                                appendLine("역할: ${role.label} · 맵: ${mapName.ifBlank { "미지정 맵" }}")
+                                if (grouped.isEmpty()) appendLine("아직 실수 기록이 없어. 플레이 후 실수 기록을 추가해 줘.")
+                                else grouped.forEach { (type, count) -> appendLine("$type: ${count}회") }
+                                append("이 리포트는 직접 기록한 내용을 집계한 것이며, 자동 승률 측정 결과는 아니야.")
+                            }
+                        }
+                    )
+                }
+                item {
+                    Button(onClick = {
+                        val text = reportText.ifBlank { localResult.ifBlank { "역할 ${role.label}, 맵 ${mapName.ifBlank { "미지정" }}. 먼저 주변 경로와 목표를 확인해." } }
+                        tts.language = Locale.KOREAN
+                        tts.speak(text.take(1200), TextToSpeech.QUEUE_FLUSH, null, "zombieai-coach")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("AI 음성 코치로 읽어주기") }
+                    Text("Android 내장 음성 합성을 사용하므로 별도 API 결제는 필요하지 않아. 음성 데이터 설치 여부에 따라 오프라인 지원이 달라질 수 있어.", style = MaterialTheme.typography.bodySmall)
+                }
                 item { OutlinedTextField(query, { query = it }, label = { Text("저장된 자료 검색") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
                 item { Text("저장된 자료 (${filteredItems.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
                 if (filteredItems.isEmpty()) item { Text(if (allItems.isEmpty()) "아직 저장된 자료가 없습니다." else "검색 결과가 없습니다.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -318,6 +366,52 @@ private fun LocalCoachCard(
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (result.isNotBlank()) Text(result, style = MaterialTheme.typography.bodyMedium)
             Text("주의: 현재는 게임 화면의 캐릭터·스위치를 알아보는 비전 AI가 아니라, 선택한 역할과 게임 규칙을 바탕으로 한 기본 코치입니다. 분석은 이 기기 안에서만 처리됩니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MapStrategyCard(role: PlayerRole, mapName: String, onMap: (String) -> Unit) {
+    val maps = listOf("맵 미지정", "학교", "연구실", "병원", "감옥", "기타")
+    val advice = when (role) {
+        PlayerRole.HUMAN -> listOf("목표물 진행 전 주변 통로와 퇴로를 확인해.", "팀원과 목표를 나누고 혼자 고립되지 않도록 해.", "위험이 커지면 목표 진행보다 안전한 이동을 우선해.")
+        PlayerRole.ZOMBIE -> listOf("좁은 통로와 목표 주변의 이동 흐름을 관찰해.", "팀원과 서로 다른 접근 방향을 맡아 도주 경로를 압박해.", "한 명만 무리하게 쫓기보다 팀 전체 위치를 확인해.")
+        PlayerRole.COMMON -> listOf("맵의 출입구와 장애물 위치를 먼저 익혀.", "현재 승리 조건과 남은 목표를 확인해.", "팀원 위치를 확인하고 계획을 상황에 맞게 바꿔.")
+    }
+    Card(shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("맵별 전략 지도", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("맵 선택 (맵 이름을 모르면 미지정으로 두면 돼)")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                maps.take(3).forEach { m -> FilterChip(selected = mapName == m || (m == "맵 미지정" && mapName.isBlank()), onClick = { onMap(if (m == "맵 미지정") "" else m) }, label = { Text(m) }) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                maps.drop(3).forEach { m -> FilterChip(selected = mapName == m, onClick = { onMap(m) }, label = { Text(m) }) }
+            }
+            Text("${mapName.ifBlank { "미지정 맵" }} · ${role.label} 전략", fontWeight = FontWeight.SemiBold)
+            advice.forEachIndexed { i, a -> Text("${i + 1}. $a") }
+            Text("현재 맵 이름별 전략 템플릿이야. 실제 맵 지형을 자동으로 파악한 지도는 아니야.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MistakeReportCard(
+    mistakeType: String, onType: (String) -> Unit, note: String, onNote: (String) -> Unit,
+    report: String, onSave: () -> Unit, onReport: () -> Unit
+) {
+    val types = listOf("추격 판단", "도주 경로", "스위치 우선순위", "팀원 구조", "목표 분배", "상황 판단")
+    Card(shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("플레이 분석 · 실수 기록", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("실수 유형을 기록하면 기기 안에 저장하고 누적 횟수를 리포트로 보여줘.")
+            types.chunked(3).forEach { group -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                group.forEach { type -> FilterChip(selected = mistakeType == type, onClick = { onType(type) }, label = { Text(type) }) }
+            } }
+            OutlinedTextField(note, onNote, label = { Text("당시 상황 / 다음에 바꿀 점") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+            Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("실수 기록 저장") }
+            Button(onClick = onReport, modifier = Modifier.fillMaxWidth()) { Text("누적 플레이 리포트 만들기") }
+            if (report.isNotBlank()) Text(report, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
