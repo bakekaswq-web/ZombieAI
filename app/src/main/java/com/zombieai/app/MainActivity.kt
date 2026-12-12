@@ -99,10 +99,8 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
     var videoMessage by remember { mutableStateOf("") }
     var sourceVideoName by remember { mutableStateOf("") }
     var analysisResult by remember { mutableStateOf<VideoAnalysisResult?>(null) }
-    var aiServerUrl by remember { mutableStateOf("") }
-    var aiBusy by remember { mutableStateOf(false) }
-    var aiResult by remember { mutableStateOf("") }
-    var aiAnalysisId by remember { mutableLongStateOf(-1L) }
+    var localBusy by remember { mutableStateOf(false) }
+    var localResult by remember { mutableStateOf("") }
     val videoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -160,7 +158,7 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text("Zombie AI", fontWeight = FontWeight.Bold)
-                        Text("AI 화면 분석 연결 · v2.0", style = MaterialTheme.typography.labelSmall)
+                        Text("오프라인 전략 코치 · v3.0", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
@@ -220,40 +218,34 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                     )
                 }
                 item {
-                    AiAnalysisCard(
-                        serverUrl = aiServerUrl,
-                        onServerUrlChange = { aiServerUrl = it },
-                        busy = aiBusy,
-                        result = aiResult,
-                        analysisId = aiAnalysisId,
+                    LocalCoachCard(
+                        role = role,
+                        mapName = mapName,
+                        busy = localBusy,
+                        result = localResult,
                         canAnalyzeLive = captureState.latestFramePath.isNotBlank(),
                         canAnalyzeVideo = analysisResult?.framePaths?.isNotEmpty() == true,
                         onAnalyzeLive = {
-                            aiBusy = true; aiResult = "AI 서버에 화면을 보내 분석 중..."
+                            localBusy = true
                             scope.launch {
-                                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    AiAnalysisClient.analyzeFrame(aiServerUrl, captureState.latestFramePath)
-                                } }.onSuccess { aiResult = it.displayText; aiAnalysisId = it.analysisId }.onFailure { aiResult = "분석 실패: ${it.message ?: "연결 오류"}" }
-                                aiBusy = false
-                            }
-                        },
-                        onFeedback = { outcome ->
-                            val id = aiAnalysisId
-                            scope.launch {
-                                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    AiAnalysisClient.sendFeedback(aiServerUrl, id, outcome)
-                                } }.onSuccess { aiResult += "\n평가가 서버에 저장되었습니다." }
-                                    .onFailure { aiResult += "\n평가 저장 실패: ${it.message}" }
+                                localResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    LocalStrategyCoach.analyze(
+                                        listOf(captureState.latestFramePath), role, mapName,
+                                        "실시간 캡처 ${captureState.frameCount}장"
+                                    )
+                                }
+                                localBusy = false
                             }
                         },
                         onAnalyzeVideo = {
+                            localBusy = true
                             val paths = analysisResult?.framePaths.orEmpty()
-                            aiBusy = true; aiResult = "영상 프레임을 AI 서버로 보내 분석 중..."
                             scope.launch {
-                                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    AiAnalysisClient.analyzeVideo(aiServerUrl, paths)
-                                } }.onSuccess { aiResult = it.displayText; aiAnalysisId = it.analysisId }.onFailure { aiResult = "분석 실패: ${it.message ?: "연결 오류"}" }
-                                aiBusy = false
+                                localResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    LocalStrategyCoach.analyze(paths, role, mapName,
+                                        "영상 ${sourceVideoName.ifBlank { "선택한 동영상" }} · ${videoDuration / 1000}초")
+                                }
+                                localBusy = false
                             }
                         }
                     )
@@ -284,10 +276,11 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
                             StatusLine("로컬 자료 및 YouTube 영상 프레임 추출", true)
                             StatusLine("역할·맵 분류 및 검색", true)
                             StatusLine("실시간 화면 캡처 및 로컬 프레임 저장", true)
-                            StatusLine("게임 요소 자동 인식 및 전략 분석", true)
-                            StatusLine("경험 결과 기반 전략 갱신", false)
+                            StatusLine("오프라인 기본 전략 코칭", true)
+                            StatusLine("캐릭터·스위치 자동 인식", false)
+                            StatusLine("경험 결과 자동 학습", false)
                             StatusLine("게임 자동 조작", false)
-                            Text("AI 분석은 사용자가 입력한 HTTPS 서버로 선택한 프레임을 전송할 때만 실행됩니다. 이 버전은 화면 분석·전략 제안 단계이며 게임을 자동 조작하지 않습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("이 버전은 서버·API 키 없이 기기 안에서 기본 전략을 제안합니다. 프레임의 밝기와 크기 같은 기초 정보만 확인하며 캐릭터·스위치 자동 인식은 아직 지원하지 않습니다. 게임을 자동 조작하지 않습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -301,45 +294,30 @@ fun ZombieAiApp(vm: LearningViewModel = viewModel()) {
 }
 
 @Composable
-private fun AiAnalysisCard(
-    serverUrl: String,
-    onServerUrlChange: (String) -> Unit,
+private fun LocalCoachCard(
+    role: PlayerRole,
+    mapName: String,
     busy: Boolean,
     result: String,
-    analysisId: Long,
     canAnalyzeLive: Boolean,
     canAnalyzeVideo: Boolean,
     onAnalyzeLive: () -> Unit,
-    onAnalyzeVideo: () -> Unit,
-    onFeedback: (String) -> Unit
+    onAnalyzeVideo: () -> Unit
 ) {
     Card(shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("AI 화면 인식 · 전략 판단", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("직접 운영하는 HTTPS AI 서버 주소를 입력하세요. API 키는 앱에 넣지 않고 서버에만 보관합니다.")
-            OutlinedTextField(
-                value = serverUrl,
-                onValueChange = onServerUrlChange,
-                label = { Text("AI 서버 주소 (https://...)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-            )
-            Button(onClick = onAnalyzeLive, enabled = !busy && canAnalyzeLive && serverUrl.startsWith("https://"), modifier = Modifier.fillMaxWidth()) {
-                Text(if (busy) "AI 분석 중..." else "최근 실시간 화면 분석")
+            Text("오프라인 전략 코치", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("서버나 유료 API 없이 작동합니다. 위의 학습 자료 등록에서 역할과 맵을 선택한 뒤 분석하세요.")
+            Text("분석 역할: ${role.label} · 맵: ${mapName.ifBlank { "미지정" }}", style = MaterialTheme.typography.labelLarge)
+            Button(onClick = onAnalyzeLive, enabled = !busy && canAnalyzeLive, modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy) "기기에서 분석 중..." else "최근 실시간 화면 코칭")
             }
-            Button(onClick = onAnalyzeVideo, enabled = !busy && canAnalyzeVideo && serverUrl.startsWith("https://"), modifier = Modifier.fillMaxWidth()) {
-                Text("추출한 영상 프레임 AI 분석")
+            Button(onClick = onAnalyzeVideo, enabled = !busy && canAnalyzeVideo, modifier = Modifier.fillMaxWidth()) {
+                Text("추출한 영상 프레임 코칭")
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (result.isNotBlank()) Text(result, style = MaterialTheme.typography.bodyMedium)
-            if (analysisId > 0L) {
-                Text("이 분석이 실제 화면과 맞았나요? 평가를 저장하면 서버에 기록되어 이후 전략 검토에 활용할 수 있습니다.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onFeedback("good") }) { Text("도움 됨") }
-                    Button(onClick = { onFeedback("bad") }) { Text("틀림") }
-                }
-            }
-            Text("분석 결과는 참고용입니다. 이 기능은 게임 입력을 자동 실행하지 않습니다. 화면에 개인정보나 채팅이 보이지 않도록 확인하세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("주의: 현재는 게임 화면의 캐릭터·스위치를 알아보는 비전 AI가 아니라, 선택한 역할과 게임 규칙을 바탕으로 한 기본 코치입니다. 분석은 이 기기 안에서만 처리됩니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
